@@ -6,12 +6,18 @@ pub fn run_key_path() -> &'static str {
     r"Software\Microsoft\Windows\CurrentVersion\Run"
 }
 
-pub fn run_value_name() -> &'static str {
-    "TeamsCaptionWatchdog"
+pub fn run_value_name() -> String {
+    std::env::var("TCR_RUN_VALUE_NAME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "TeamsCaptionWatchdog".to_string())
 }
 
-pub fn task_name() -> &'static str {
-    "TeamsCaptionWatchdog"
+pub fn task_name() -> String {
+    std::env::var("TCR_TASK_NAME")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "TeamsCaptionWatchdog".to_string())
 }
 
 /// Format command line for HKCU Run value: always quote the exe path once.
@@ -35,38 +41,28 @@ pub fn menu_text() -> &'static str {
     "开机自动启动"
 }
 
-fn ps_quote(s: &str) -> String {
-    s.replace('\'', "''")
+pub fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
-/// PowerShell script (single line) to enable or disable the Scheduled Task.
-/// Does NOT touch the currently running process — only affects future logons.
-pub fn task_ps_script(enable: bool, exe: &Path) -> String {
-    let exe_esc = ps_quote(&exe.to_string_lossy());
-    let tn = task_name();
-    if enable {
-        format!(
-            "$ErrorActionPreference='Stop'; try {{ \
-$t = Get-ScheduledTask -TaskName '{tn}' -ErrorAction SilentlyContinue; \
-if ($t) {{ \
-Enable-ScheduledTask -TaskName '{tn}' | Out-Null; \
-$act = New-ScheduledTaskAction -Execute '{exe_esc}'; \
-Set-ScheduledTask -TaskName '{tn}' -Action $act | Out-Null \
-}} else {{ \
-$act = New-ScheduledTaskAction -Execute '{exe_esc}'; \
-$trg = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; \
-$set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero); \
-Register-ScheduledTask -TaskName '{tn}' -Action $act -Trigger $trg -Settings $set -Force | Out-Null \
-}}; exit 0 }} catch {{ exit 1 }}"
-        )
-    } else {
-        format!(
-            "$ErrorActionPreference='Stop'; try {{ \
-$t = Get-ScheduledTask -TaskName '{tn}' -ErrorAction SilentlyContinue; \
-if ($t) {{ Disable-ScheduledTask -TaskName '{tn}' | Out-Null }}; \
-exit 0 }} catch {{ exit 1 }}"
-        )
-    }
+/// Task Scheduler XML for logon autostart of an interactive user (runs without PowerShell).
+/// InteractiveToken avoids needing a password; battery/idle/time-limit restrictions disabled.
+pub fn task_xml(exe: &Path) -> String {
+    let cmd = xml_escape(&exe.to_string_lossy());
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>\r\n  <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><RunOnlyIfIdle>false</RunOnlyIfIdle><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>\r\n  <Actions Context=\"Author\"><Exec><Command>{cmd}</Command></Exec></Actions>\r\n</Task>"
+    )
 }
 
 #[cfg(windows)]
@@ -84,7 +80,7 @@ pub fn is_enabled() -> bool {
 }
 
 #[cfg(windows)]
-unsafe fn read_run_value() -> Option<String> {
+pub unsafe fn read_run_value() -> Option<String> {
     use std::ptr;
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
@@ -95,7 +91,9 @@ unsafe fn read_run_value() -> Option<String> {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    let val_w: Vec<u16> = run_value_name()
+    let rn = run_value_name();
+    let val_w: Vec<u16> = rn
+        .as_str()
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
@@ -142,18 +140,19 @@ unsafe fn read_run_value() -> Option<String> {
 }
 
 #[cfg(windows)]
-unsafe fn write_run_value(exe_or_none: Option<&Path>) -> Result<(), String> {
+pub unsafe fn write_run_value_raw(raw: Option<&str>) -> Result<(), String> {
     use std::ptr;
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
         KEY_SET_VALUE, REG_SZ,
     };
-
     let key_w: Vec<u16> = run_key_path()
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    let val_w: Vec<u16> = run_value_name()
+    let rn = run_value_name();
+    let val_w: Vec<u16> = rn
+        .as_str()
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
@@ -162,9 +161,8 @@ unsafe fn write_run_value(exe_or_none: Option<&Path>) -> Result<(), String> {
     if open_err != 0 {
         return Err(format!("RegOpenKeyExW failed: {open_err}"));
     }
-    let result = match exe_or_none {
-        Some(exe) => {
-            let cmd = format_run_command(exe);
+    let res = match raw {
+        Some(cmd) => {
             let data: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
             let err = RegSetValueExW(
                 hk,
@@ -190,7 +188,40 @@ unsafe fn write_run_value(exe_or_none: Option<&Path>) -> Result<(), String> {
         }
     };
     RegCloseKey(hk);
-    result
+    res
+}
+
+#[cfg(windows)]
+unsafe fn write_run_value(exe_or_none: Option<&Path>) -> Result<(), String> {
+    unsafe { write_run_value_raw(exe_or_none.map(|p| format_run_command(p)).as_deref()) }
+}
+
+#[cfg(windows)]
+pub fn run_schtasks(args: &[&str]) -> std::io::Result<std::process::ExitStatus> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    Command::new("schtasks.exe")
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+}
+
+/// Remove autostart entirely: HKCU Run value + Scheduled Task (for uninstall).
+#[cfg(windows)]
+pub fn clear_autostart() -> Result<(), String> {
+    unsafe { write_run_value_raw(None)? };
+    let tn = task_name();
+    let _ = run_schtasks(&["/Delete", "/TN", tn.as_str(), "/F"]);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn clear_autostart() -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -198,34 +229,32 @@ pub fn set_enabled(enable: bool, exe: &Path) -> Result<(), String> {
     if enable && !exe.exists() {
         return Err(format!("program path not found: {}", exe.display()));
     }
-    // Update HKCU Run value immediately, then sync the Scheduled Task (non-blocking window).
-    unsafe { write_run_value(if enable { Some(exe) } else { None }) }?;
+    // 1) HKCU Run value via Win32 registry directly.
+    unsafe { write_run_value(if enable { Some(exe) } else { None })? };
 
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let script = task_ps_script(enable, exe);
-    let status = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-WindowStyle",
-            "Hidden",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|e| format!("spawn powershell failed: {e}"))?;
-    if status.success() {
-        Ok(())
+    // 2) Scheduled Task synced via native schtasks.exe (no PowerShell, no execution policy prompts).
+    if enable {
+        let xml = task_xml(exe);
+        let mut bytes = vec![0xFFu8, 0xFEu8]; // UTF-16 LE BOM required by schtasks /XML
+        for u in xml.encode_utf16() {
+            bytes.extend_from_slice(&u.to_le_bytes());
+        }
+        let tmp = std::env::temp_dir().join(format!("tcr_task_{}.xml", std::process::id()));
+        std::fs::write(&tmp, &bytes).map_err(|e| format!("write task xml failed: {e}"))?;
+        let tmp_s = tmp.to_string_lossy().to_string();
+        let tn = task_name();
+        let status = run_schtasks(&["/Create", "/TN", tn.as_str(), "/XML", &tmp_s, "/F"]);
+        let _ = std::fs::remove_file(&tmp);
+        let status = status.map_err(|e| format!("run schtasks failed: {e}"))?;
+        if !status.success() {
+            return Err(format!("scheduled task sync exited with {status}"));
+        }
     } else {
-        Err(format!("scheduled task sync exited with {status}"))
+        // Disabling a non-existent task is a no-op.
+        let tn = task_name();
+        let _ = run_schtasks(&["/Change", "/TN", tn.as_str(), "/DISABLE"]);
     }
+    Ok(())
 }
 
 #[cfg(not(windows))]
@@ -240,10 +269,10 @@ mod tests {
 
     #[test]
     fn run_command_quoted_once() {
-        let p = PathBuf::from(r"C:\Users\Alice\My Tools\teams-caption-watchdog.exe");
+        let p = PathBuf::from(r"C:\Users\Alice\My Tools\TeamsCaptionAssistant.exe");
         assert_eq!(
             format_run_command(&p),
-            r#""C:\Users\Alice\My Tools\teams-caption-watchdog.exe""#
+            r#""C:\Users\Alice\My Tools\TeamsCaptionAssistant.exe""#
         );
         assert_eq!(
             format_run_command(&PathBuf::from(r#""C:\a b\c.exe""#)),
@@ -258,16 +287,14 @@ mod tests {
     }
 
     #[test]
-    fn task_script_escapes_and_modes() {
-        let p = PathBuf::from(r"C:\Users\O'Brien\AppData\app.exe");
-        let on = task_ps_script(true, &p);
-        assert!(on.contains("Enable-ScheduledTask"));
-        assert!(on.contains("-Execute 'C:\\Users\\O''Brien\\AppData\\app.exe'"));
-        assert!(on.contains("ExecutionTimeLimit ([TimeSpan]::Zero)"));
-        assert!(!on.contains('\n'));
-        let off = task_ps_script(false, &p);
-        assert!(off.contains("Disable-ScheduledTask"));
-        assert!(!off.contains("Enable-ScheduledTask"));
-        assert!(!off.contains('\n'));
+    fn task_xml_escapes_and_has_no_powershell_dependency() {
+        let p = PathBuf::from(r"C:\Users\O'Brien\A & B\<app>\app.exe");
+        let xml = task_xml(&p);
+        assert!(xml.contains("<LogonTrigger><Enabled>true</Enabled></LogonTrigger>"));
+        assert!(xml.contains("<LogonType>InteractiveToken</LogonType>"));
+        assert!(xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
+        assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+        assert!(xml.contains("O&apos;Brien\\A &amp; B\\&lt;app&gt;\\app.exe"));
+        assert!(!xml.to_lowercase().contains("powershell"));
     }
 }

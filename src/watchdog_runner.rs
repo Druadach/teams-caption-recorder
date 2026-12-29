@@ -12,11 +12,12 @@ use std::os::windows::process::CommandExt;
 use crate::autostart;
 use crate::gui_model;
 use crate::gui_win::{self, GuiWindowHandles};
+use crate::install_ops;
 use crate::paths;
 use crate::tray_model::{self, TrayStatus};
 use crate::tray_win::{
-    self, TrayWindowHandles, CMD_AUTOSTART, CMD_CHANGE_DIR, CMD_EXIT, CMD_OPEN_DIR,
-    CMD_OPEN_LATEST, CMD_OPEN_PANEL, CMD_PAUSE,
+    self, TrayWindowHandles, CMD_AUTOSTART, CMD_CHANGE_DIR, CMD_EXIT, CMD_INSTALL_APP,
+    CMD_OPEN_DIR, CMD_OPEN_LATEST, CMD_OPEN_PANEL, CMD_PAUSE, CMD_ROLLBACK_APP, CMD_UNINSTALL_APP,
 };
 use crate::uia::UiaBackend;
 use crate::watchdog::{
@@ -93,7 +94,9 @@ impl Runner {
                         self.current_outfile = None;
                         paths::note(&format!(
                             "failed to spawn recorder {}: {e}",
-                            recorder_exe_path().display()
+                            std::env::current_exe()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_default()
                         ));
                     }
                 }
@@ -274,6 +277,99 @@ impl Runner {
                 }
                 true
             }
+            CMD_INSTALL_APP => {
+                let owner = gui.map(|g| g.hwnd).unwrap_or(std::ptr::null_mut());
+                let ok = crate::win32::confirm_message(
+                    owner,
+                    "安装字幕助手",
+                    "要把字幕助手安装到本机固定目录并开启开机自启吗？\r\n\r\n会把当前程序复制到「文档\\TeamsCaptions\\tools-rust」，自动备份原自启设置并重启为安装版（自动打开面板）。字幕文件都会保留。",
+                );
+                if !ok {
+                    return true;
+                }
+                match install_ops::install_to_local() {
+                    Ok(dest) => {
+                        paths::note(&format!(
+                            "install complete, switching to {}",
+                            dest.display()
+                        ));
+                        install_ops::mark_open_panel_once();
+                        install_ops::schedule_run_task_delayed();
+                        // Exit loop so current instance releases mutex and recorder child; scheduled task starts new one.
+                        return false;
+                    }
+                    Err(e) => {
+                        crate::win32::show_warning(
+                            owner,
+                            "字幕助手 - 安装失败",
+                            &format!("安装未完成，已保持当前状态。\r\n\r\n原因：{e}"),
+                        );
+                        return true;
+                    }
+                }
+            }
+            CMD_ROLLBACK_APP => {
+                let idir = install_ops::default_install_dir();
+                let Some(bak) = install_ops::find_valid_backup(&idir) else {
+                    return true;
+                };
+                let owner = gui.map(|g| g.hwnd).unwrap_or(std::ptr::null_mut());
+                let ok = crate::win32::confirm_message(
+                    owner,
+                    "恢复之前的版本",
+                    "要停止当前字幕助手并恢复安装前的版本/自启设置吗？\r\n\r\n字幕文件都会保留。恢复后当前 Rust 版会退出后台。",
+                );
+                if !ok {
+                    return true;
+                }
+                match install_ops::rollback_to_backup(&bak) {
+                    Ok(()) => {
+                        paths::note("rollback applied via tray menu; exiting Rust watchdog");
+                        // Start via task scheduler after we release mutex; if task was not restored, use schtasks anyway (created in restore).
+                        install_ops::schedule_run_task_delayed();
+                        return false;
+                    }
+                    Err(e) => {
+                        crate::win32::show_warning(
+                            owner,
+                            "字幕助手 - 恢复失败",
+                            &format!("恢复未完成。\r\n\r\n原因：{e}"),
+                        );
+                        return true;
+                    }
+                }
+            }
+            CMD_UNINSTALL_APP => {
+                let cur = std::env::current_exe().unwrap_or_default();
+                let in_fixed = install_ops::is_in_dir(&cur, &install_ops::default_install_dir());
+                let msg = if in_fixed {
+                    "确定卸载字幕助手吗？\r\n\r\n会停止后台运行、移除开机自启并删除程序文件。\r\n\r\n你保存的所有字幕文件和日志都会完整保留！"
+                } else {
+                    "当前程序不在固定安装目录中。是否移除开机自启并退出后台？\r\n\r\n字幕文件和当前这个 exe 文件都会保留（不需要的话可以手动删掉它）。"
+                };
+                let owner = gui.map(|g| g.hwnd).unwrap_or(std::ptr::null_mut());
+                if !crate::win32::confirm_message(owner, "卸载字幕助手", msg) {
+                    return true;
+                }
+                match install_ops::uninstall_now() {
+                    Ok((removed_files, _)) => {
+                        paths::note(if removed_files {
+                            "uninstall: autostart removed, program files scheduled for deletion on exit"
+                        } else {
+                            "uninstall: autostart removed, portable exe left in place and exiting"
+                        });
+                        return false;
+                    }
+                    Err(e) => {
+                        crate::win32::show_warning(
+                            owner,
+                            "字幕助手 - 卸载失败",
+                            &format!("卸载未完成。\r\n\r\n原因：{e}"),
+                        );
+                        return true;
+                    }
+                }
+            }
             CMD_EXIT => {
                 paths::note("watchdog exiting via tray menu");
                 false
@@ -300,26 +396,10 @@ fn file_name_str(p: &Path) -> String {
         .unwrap_or_else(|| p.display().to_string())
 }
 
-pub fn recorder_exe_path() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-        .map(|d| {
-            d.join(format!(
-                "teams-caption-recorder{}",
-                std::env::consts::EXE_SUFFIX
-            ))
-        })
-        .unwrap_or_else(|| {
-            PathBuf::from(format!(
-                "teams-caption-recorder{}",
-                std::env::consts::EXE_SUFFIX
-            ))
-        })
-}
-
 fn spawn_recorder(outfile: &Path) -> std::io::Result<Child> {
-    Command::new(recorder_exe_path())
+    // Single-exe deployment: spawn ourselves in headless recorder mode (no sibling exe needed).
+    Command::new(std::env::current_exe()?)
+        .arg("--recorder-child")
         .arg(outfile)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -427,6 +507,9 @@ pub fn run() -> i32 {
             if let Some(g) = &gui {
                 gui_win::set_window_icon(g, handles.icons.idle, handles.icons.big);
                 runner.refresh_gui(g, true);
+                if install_ops::take_open_panel_once() {
+                    gui_win::show_main_window(g);
+                }
             }
             runner.tick_plain();
             runner.refresh_tray(&handles, false);

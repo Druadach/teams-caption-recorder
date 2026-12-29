@@ -49,6 +49,9 @@ pub const CMD_EXIT: u32 = 1004;
 pub const CMD_OPEN_PANEL: u32 = 1005;
 pub const CMD_AUTOSTART: u32 = 1006;
 pub const CMD_CHANGE_DIR: u32 = 1007;
+pub const CMD_INSTALL_APP: u32 = 1008;
+pub const CMD_ROLLBACK_APP: u32 = 1009;
+pub const CMD_UNINSTALL_APP: u32 = 1010;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PumpEvent {
@@ -462,6 +465,24 @@ pub fn create_tray_window() -> Result<TrayWindowHandles, String> {
             sa.as_ptr(),
         );
         AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
+        let si = wide(
+            crate::install_ops::install_menu_state(
+                &std::env::current_exe().unwrap_or_default(),
+                &crate::install_ops::default_install_dir(),
+            )
+            .0,
+        );
+        AppendMenuW(hmenu, MF_STRING, CMD_INSTALL_APP as usize, si.as_ptr());
+        let sr = wide(crate::install_ops::rollback_menu_state(true).0);
+        AppendMenuW(
+            hmenu,
+            MF_STRING | MF_DISABLED,
+            CMD_ROLLBACK_APP as usize,
+            sr.as_ptr(),
+        );
+        let su = wide(crate::install_ops::uninstall_menu_text());
+        AppendMenuW(hmenu, MF_STRING, CMD_UNINSTALL_APP as usize, su.as_ptr());
+        AppendMenuW(hmenu, MF_SEPARATOR, 0, ptr::null());
         let s4 = wide("退出字幕助手");
         AppendMenuW(hmenu, MF_STRING, CMD_EXIT as usize, s4.as_ptr());
 
@@ -554,6 +575,35 @@ pub fn update_tray(
             MF_BYCOMMAND | MF_STRING | if autostart { MF_CHECKED } else { 0 },
             CMD_AUTOSTART as usize,
             atxt.as_ptr(),
+        );
+        let cur_exe = std::env::current_exe().unwrap_or_default();
+        let idir = crate::install_ops::default_install_dir();
+        let (itxt_s, ienabled) = crate::install_ops::install_menu_state(&cur_exe, &idir);
+        let itxt = wide(itxt_s);
+        ModifyMenuW(
+            handles.hmenu,
+            CMD_INSTALL_APP,
+            MF_BYCOMMAND | MF_STRING | if ienabled { 0 } else { MF_DISABLED },
+            CMD_INSTALL_APP as usize,
+            itxt.as_ptr(),
+        );
+        let has_bak = crate::install_ops::find_valid_backup(&idir).is_some();
+        let (rtxt_s, renabled) = crate::install_ops::rollback_menu_state(has_bak);
+        let rtxt = wide(rtxt_s);
+        ModifyMenuW(
+            handles.hmenu,
+            CMD_ROLLBACK_APP,
+            MF_BYCOMMAND | MF_STRING | if renabled { 0 } else { MF_DISABLED },
+            CMD_ROLLBACK_APP as usize,
+            rtxt.as_ptr(),
+        );
+        let utxt = wide(crate::install_ops::uninstall_menu_text());
+        ModifyMenuW(
+            handles.hmenu,
+            CMD_UNINSTALL_APP,
+            MF_BYCOMMAND | MF_STRING,
+            CMD_UNINSTALL_APP as usize,
+            utxt.as_ptr(),
         );
         let etxt = wide(crate::tray_model::exit_menu_text(has_child));
         ModifyMenuW(

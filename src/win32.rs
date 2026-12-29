@@ -67,7 +67,7 @@ use windows_sys::Win32::UI::Shell::{
     BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MessageBoxW, SendMessageW, MB_ICONWARNING, MB_OK,
+    MessageBoxW, SendMessageW, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO,
 };
 
 #[link(name = "ole32")]
@@ -141,13 +141,43 @@ pub fn pick_folder(owner: HWND, initial_dir: &Path, title: &str) -> Option<PathB
 
 /// User-facing error box only when a user-initiated action fails (never on normal flow).
 pub fn show_error_message(owner: HWND, msg: &str) {
+    show_message_with_flags(
+        owner,
+        "字幕助手 - 保存位置修改失败",
+        msg,
+        MB_OK | MB_ICONWARNING,
+    );
+}
+
+pub fn show_message(owner: HWND, title: &str, msg: &str) {
+    show_message_with_flags(owner, title, msg, MB_OK | MB_ICONINFORMATION);
+}
+
+pub fn show_warning(owner: HWND, title: &str, msg: &str) {
+    show_message_with_flags(owner, title, msg, MB_OK | MB_ICONWARNING);
+}
+
+fn show_message_with_flags(owner: HWND, title: &str, msg: &str, flags: u32) {
     unsafe {
         let body: Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
-        let cap: Vec<u16> = "字幕助手 - 保存位置修改失败"
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        MessageBoxW(owner, body.as_ptr(), cap.as_ptr(), MB_OK | MB_ICONWARNING);
+        let cap: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        MessageBoxW(owner, body.as_ptr(), cap.as_ptr(), flags);
+    }
+}
+
+/// Native Yes/No confirmation box. Default button is "No" (MB_DEFBUTTON2) for safety.
+pub fn confirm_message(owner: HWND, title: &str, msg: &str) -> bool {
+    const MB_DEFBUTTON2: u32 = 0x0000_0100;
+    const IDYES: i32 = 6;
+    unsafe {
+        let body: Vec<u16> = msg.encode_utf16().chain(std::iter::once(0)).collect();
+        let cap: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        MessageBoxW(
+            owner,
+            body.as_ptr(),
+            cap.as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        ) == IDYES
     }
 }
 

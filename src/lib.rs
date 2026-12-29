@@ -1,6 +1,7 @@
 pub mod autostart;
 pub mod element;
 pub mod gui_model;
+pub mod install_ops;
 pub mod paths;
 pub mod recorder;
 pub mod teams_windows;
@@ -9,6 +10,8 @@ pub mod watchdog;
 
 #[cfg(windows)]
 pub mod gui_win;
+#[cfg(windows)]
+pub mod recorder_cli;
 #[cfg(windows)]
 pub mod tray_win;
 #[cfg(windows)]

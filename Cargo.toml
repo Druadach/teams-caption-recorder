@@ -1,0 +1,39 @@
+[package]
+name = "teams-caption-recorder"
+version = "0.1.0"
+edition = "2021"
+description = "Teams meeting live-caption recorder (Rust port)"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "alloc"] }
+indexmap = "2"
+
+[target.'cfg(windows)'.dependencies]
+uiautomation = "0.25.3"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[features]
+win-bench = []
+
+[[example]]
+name = "probe_bench"
+required-features = ["win-bench"]
+
+[[example]]
+name = "parity_snap"
+required-features = ["win-bench"]

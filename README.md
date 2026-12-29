@@ -1,125 +1,77 @@
-# Teams Caption Recorder
+# Teams Caption Recorder (`TeamsCaptionAssistant`)
 
-> 🌐 [中文说明](README.zh-CN.md)
+English | [中文说明](README.zh-CN.md)
 
-Automatically records **Microsoft Teams meeting live captions** to timestamped text transcripts on Windows — no meeting recording permission or Teams official transcription feature required. The Rust rewrite is now the main implementation: single-file native executables, no Python runtime needed, with a tray icon and a native GUI panel.
+A lightweight, **single-file** Windows app that records **Microsoft Teams live captions** into local `.txt` files.
+It uses Windows UI Automation to read the caption panel on your own desktop — no meeting bot joins, no audio capture, and no cloud upload.
 
-```
-[17:00:54] --- Alice Chen ---
-[17:00:54] Let's review the agenda and timeline for next week's release.
-[17:00:57] Do we have the updated budget numbers ready to share?
-[17:01:03] --- Bob Wilson ---
-[17:01:03] Yes, I can send the draft document right after this meeting.
-```
+> Independent community project. Not affiliated with, endorsed by, or sponsored by Microsoft. Microsoft Teams is a trademark of Microsoft Corporation.
 
-## How it works
+## Download & run (zero scripts)
 
-Teams' new client renders captions through its native media engine, so caption text does not appear in the DOM or on disk. However, it **is** exposed through the **Windows UI Automation (UIA)** accessibility tree (the interface screen readers use). This tool polls that tree and journals new lines with timestamps to a local UTF-8 text file.
+1. Download **`TeamsCaptionAssistant.exe`** from the [latest Release](https://github.com/Druadach/teams-caption-recorder/releases/latest) (v0.2.0 or newer).
+2. Double-click it. The tray icon appears and the control panel opens.
+3. Turn on **Live captions** in your Teams meeting. Recording starts automatically.
 
-Two processes work together:
+Everything is inside **one `.exe`** (~741 KB):
+- The recorder engine is built into the main exe itself (`--recorder-child` mode spawns itself), so you never need to keep a second program alongside it.
+- Autostart uses the native Windows Registry + `schtasks.exe`. **No PowerShell scripts, batch files or script policy changes are used or needed.**
 
-- **`teams-caption-watchdog.exe`** (GUI subsystem, no console window): runs at Windows logon, watches for Teams meeting/caption windows, and starts/stops `teams-caption-recorder.exe` automatically. Provides the tray icon and the GUI panel.
-- **`teams-caption-recorder.exe`** (console subsystem): polls UIA lines (~0.8 s interval), deduplicates and filters noise, and appends timestamped lines to `captions_<yyyyMMdd>_<HHmmss>.txt` under `Documents\TeamsCaptions` (or your chosen save folder). Stops automatically after the caption/meeting window closes.
+## Everyday controls
 
-## Install
+### Control panel
+- Status banner: recording (`记录字幕`) / paused (`监听已暂停`) / idle (`Teams字幕未开启`).
+- Pause/resume monitoring, open latest file, open save folder, change save location.
+- **Full transcript preview**:
+  - Read-only text with no blinking caret; select and copy normally.
+  - `复制全文` (copy all) and `Ctrl+F` search with match count, next/previous buttons and auto-scroll highlight.
+  - `自动滚到底部` (auto-scroll) toggle: scrolling up switches it off automatically so you are not pulled back down; scrolling back to the bottom switches it on again.
+- Bottom-left **开机自动启动** switch: enables/disables login autostart for the current user (no administrator rights required).
 
-Windows 10/11, 64-bit. Only standard Windows system DLLs are used.
+### Tray right-click menu (install / rollback / uninstall — all in the exe)
+- `打开面板`, `暂停/恢复监听`, `打开最新文件`, `打开保存目录`, `开机自动启动` (checkbox), `退出字幕助手`.
+- `安装到本机（设为开机自启）…` — copies the current exe to `%USERPROFILE%\Documents\TeamsCaptions\tools-rust\TeamsCaptionAssistant.exe`, backs up any existing non-Rust autostart configuration (task XML + `Run` value) to `backup-<timestamp>` (never overwrites an existing clean Python backup), points autostart to the installed copy, and restarts into it (panel opens once). When already in that directory it shows disabled `已安装到本机固定目录`.
+- `恢复之前的版本…` — enabled only if a backup exists on this machine. Restores the backed-up HKCU `Run` value and task XML via `schtasks`, stops the Rust version and starts the restored task. **Restoring the legacy Python version still requires Python to be installed on that machine.** When no backup exists it shows disabled `恢复之前的版本（无备份）`.
+- `卸载并移除开机自启…` — asks for confirmation (default button is **No**), immediately removes the `Run` value and scheduled task and stops background processes. If running from the fixed install directory (`tools-rust`), it also deletes program files and the `tools-rust` folder after exit. **Your transcript `.txt` files and logs are never deleted.** If you ran the portable exe from another folder (e.g. Downloads), that single exe file is left in place for you to delete yourself.
+- `退出字幕助手` — exits the tray daemon. Transcript files remain intact.
 
-### Option A — Prebuilt release binaries (no Rust toolchain needed)
+## Where files go
 
-1. Download `teams-caption-recorder-rust-<version>.zip` from [Releases](../../releases) and unzip it (the zip contains `dist/teams-caption-watchdog.exe`, `dist/teams-caption-recorder.exe`, and the install scripts).
-2. Right-click PowerShell → Run:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install.ps1
-   ```
+- Default transcripts: `%USERPROFILE%\Documents\TeamsCaptions\captions_YYYYMMDD_HHMMSS.txt`
+- Change location anytime via `保存位置 → 修改…` (applies to newly started sessions; existing files are not moved).
+- Saved setting: `%APPDATA%\TeamsCaptionRecorder\settings.ini`
+- Logs: `%USERPROFILE%\Documents\TeamsCaptions\watchdog_log.txt`
 
-`install.ps1` copies the binaries into `%USERPROFILE%\Documents\TeamsCaptions\tools-rust`, backs up any existing `TeamsCaptionWatchdog` scheduled task and HKCU Run entry, and switches Windows autostart to the Rust watchdog. If a Python backup is found, it is preserved so `rollback-to-python.ps1` can restore it.
+Example format:
 
-### Option B — Build from source
-
-Requires stable Rust (`cargo`).
-
-```powershell
-cargo build --release
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-# or in one step:
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -BuildFromSource
-```
-
-`cargo build --release` produces `target\release\teams-caption-watchdog.exe` and `target\release\teams-caption-recorder.exe`.
-
-## Using the GUI panel and tray
-
-- **Tray icon**: Teams-style icon customized with `CC` (pure icon when idle; bottom-right green dot badge while recording; amber dot badge while paused).
-  - **Left click**: open (or bring up) the main panel.
-  - **Right click menu**: open panel, open captions folder, change save location, open current/latest caption file, pause/resume monitoring, toggle launch at startup, quit (stops any ongoing recording).
-- **Main panel** (resizable, remembers nothing external; click `X` to hide back to tray):
-  - **Compact status banner**: color dot + status headline (`Teams字幕未开启` when idle, `正在记录字幕` while recording, `监听已暂停` when paused) and a right-side **`暂停监听` / `恢复监听`** button. Note: pausing during an active recording stops *new* monitoring; the in-progress meeting keeps recording until it ends naturally.
-  - **Save location row**: `更改位置` (pick a new folder via native dialog; applied to newly started recordings, persisted in `%APPDATA%\TeamsCaptionRecorder\settings.ini`) and `打开文件夹`.
-  - **Full transcript card**: shows the complete current/most recent transcript (scrollable, selectable, read-only with hidden text cursor):
-    - `搜索 (Ctrl+F)`: inline case-insensitive search bar with `上一个` / `下一个`, match count, `Enter` next, `Shift+Enter` previous, `Esc` close.
-    - `复制全文`: copy full transcript text to clipboard (brief `已复制` confirmation).
-    - `自动滚到底部`: toggle auto-follow of new lines. Scrolling the mouse wheel **up** to read earlier turns this switch **off automatically** so new lines never yank you back to the bottom; switch it back on to jump to the latest.
-    - `打开文件`: open the current/latest caption file with its default editor.
-  - **Footer**: `开机自动启动` toggle switch (synchronizes both the `HKCU` Run value and the `TeamsCaptionWatchdog` scheduled task).
-
-## Output format
-
-```
-=== session 2026-12-28 10:05:31 ===
-[10:05:32] First caption line...
-[10:05:35] --- Speaker Name (12345) ---
-[10:05:35] Caption text attributed to that speaker...
-=== window closed 10:42:10 ===
+```text
+=== session 2026-12-25 09:30:12 ===
+[09:30:15] 各位早上好，我们先看一下本周的进度。
+[09:30:22]
+--- 张三 (1234) ---
+[09:30:23] 好的，我补充一下数据部分。
+=== window closed 2026-12-25 10:05:41 ===
 ```
 
-- Each session starts with a `=== session ... ===` marker and ends with `=== window closed ... ===` when detected.
-- Lines are written and flushed immediately so closing Teams or the tool does not lose recent captions.
-- Diagnostic `watchdog_log.txt` stays in `Documents\TeamsCaptions` even if you change the transcript save folder.
+## Build from source (developers)
 
-## Autostart, rollback, and uninstall
-
-- **Autostart**: controlled by HKCU `Run` value `TeamsCaptionWatchdog` plus Scheduled Task `TeamsCaptionWatchdog` (kept in sync). Turning it off only affects future logins, not the currently running process.
-- **Rollback to Python version**: if `install.ps1` backed up a previous Python setup, run `powershell -ExecutionPolicy Bypass -File .\rollback-to-python.ps1`. The complete original Python implementation also remains on branch [`python`](../../tree/python).
-- **Uninstall (Rust)**:
-  ```powershell
-  powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
-  ```
-  Removes the Run value, scheduled task, running Rust processes, and `%USERPROFILE%\Documents\TeamsCaptions\tools-rust`. **All your transcript `.txt` files and logs in `Documents\TeamsCaptions` are kept** (settings in `%APPDATA%\TeamsCaptionRecorder` are also kept unless `-RemoveSettings` is passed).
-
-## Tests and differential parity
-
-- `cargo test` — offline unit tests covering caption filtering, speaker detection, recording state machine, watchdog probing, autostart quoting, and responsive GUI layout/search helpers.
-- Python differential test: `scripts/diff_test.py` drives both the original Python `caption_recorder.py` and the Rust `RecorderEngine` (via `examples/replay.rs`) with identical randomized UIA timelines and compares output transcripts byte-for-byte.
-
-  Run against a checkout of branch `python`:
-  ```bash
-  git worktree add ../python-ref python
-  cargo build --example replay
-  PY_SRC_DIR=../python-ref python3 scripts/diff_test.py
-  ```
-  `PY_SRC_DIR` points to the directory containing `caption_recorder.py` and `teams_windows.py`.
-
-## Cross-compiling from Linux (optional)
-
-A Linux host with the `x86_64-pc-windows-gnu` target and mingw toolchain can cross-build both `.exe` files (with the embedded multi-size icon compiled by `windres` via `build.rs`):
+Prerequisites: Rust (`x86_64-pc-windows-gnu` target) and MinGW-w64 (`x86_64-w64-mingw32-windres` for the embedded icon).
 
 ```bash
-rustup target add x86_64-pc-windows-gnu
-cargo build --release --target x86_64-pc-windows-gnu
-# outputs in target/x86_64-pc-windows-gnu/release/
+./build-cross.sh
+# Produces target/x86_64-pc-windows-gnu/release/teams-caption-watchdog.exe
+# which is itself a self-contained single-file app (rename to TeamsCaptionAssistant.exe if desired).
 ```
 
-## Privacy and notes
+Tests:
+- `cargo test` — 44 unit tests (pure logic runs on Linux too).
+- `PY_SRC_DIR=<dir with legacy caption_recorder.py> python3 scripts/diff_test.py` — differential comparison against the legacy Python engine.
 
-- Transcripts and logs are stored **locally only** and are never uploaded by the tool.
-- `.gitignore` excludes `captions_*.txt`, `recorder_log.txt`, `recorder_err.txt`, `watchdog_log.txt`, `target/`, and compiled binaries in `dist/` so meeting content and build artifacts are not committed accidentally.
-- Meeting capture accuracy depends on Teams exposing captions through UI Automation; caption text is only available while Teams live captions are turned on.
+## Legacy Python version
 
-## Trademark notice
+The original Python implementation is preserved on the [`python`](https://github.com/Druadach/teams-caption-recorder/tree/python) branch and in full git history.
 
-This is an independent open-source project, not affiliated with or endorsed by Microsoft. Microsoft Teams and its icon are trademarks of Microsoft; the customized application icon is used solely to indicate compatibility with Teams captions.
+## Privacy & icon notes
 
-## License
-
-MIT — see [LICENSE](LICENSE).
+- Transcripts and settings stay locally on your PC; `.gitignore` ignores `captions_*.txt` and logs.
+- Tray/titlebar icon: custom purple `CC` tile with Teams-style people artwork and 8 native bitmap sizes (16–256 px) loaded for the actual DPI so icons stay sharp on high-DPI screens. Style inspiration only; no affiliation implied.

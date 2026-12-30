@@ -13,6 +13,11 @@ It uses Windows UI Automation to read the caption panel on your own desktop — 
 2. Double-click it. The tray icon appears and the control panel opens.
 3. Turn on **Live captions** in your Teams meeting. Recording starts automatically.
 
+Startup behavior:
+- **Double-clicking `TeamsCaptionAssistant.exe` opens the control panel immediately** in front.
+- If the app is **already running in the tray**, double-clicking the exe again **brings the existing panel to the front** (does not start a duplicate).
+- **Login autostart** launches with `--background` so it stays quietly in the tray without popping a window at every sign-in.
+
 Everything is inside **one `.exe`** (~741 KB):
 - The recorder engine is built into the main exe itself (`--recorder-child` mode spawns itself), so you never need to keep a second program alongside it.
 - Autostart uses the native Windows Registry + `schtasks.exe`. **No PowerShell scripts, batch files or script policy changes are used or needed.**
@@ -64,7 +69,7 @@ Prerequisites: Rust (`x86_64-pc-windows-gnu` target) and MinGW-w64 (`x86_64-w64-
 ```
 
 Tests:
-- `cargo test` — 44 unit tests (pure logic runs on Linux too).
+- `cargo test` — 45 unit tests (pure logic runs on Linux too).
 - `PY_SRC_DIR=<dir with legacy caption_recorder.py> python3 scripts/diff_test.py` — differential comparison against the legacy Python engine.
 
 ## Legacy Python version

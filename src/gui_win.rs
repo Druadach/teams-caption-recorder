@@ -12,7 +12,8 @@ use crate::gui_model::{
 };
 use crate::tray_model::{pause_menu_text, TrayStatus};
 use crate::tray_win::{
-    wide, CMD_AUTOSTART, CMD_CHANGE_DIR, CMD_EXIT, CMD_OPEN_DIR, CMD_OPEN_LATEST, CMD_PAUSE,
+    wide, CMD_AUTOSTART, CMD_CHANGE_DIR, CMD_EXIT, CMD_OPEN_DIR, CMD_OPEN_LATEST, CMD_OPEN_PANEL,
+    CMD_PAUSE,
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -26,16 +27,18 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    GetClientRect, GetSystemMetrics, HideCaret, IsWindowVisible, KillTimer, LoadCursorW,
-    RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetProcessDPIAware, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, GWLP_WNDPROC, HICON, HTCLIENT,
-    IDC_ARROW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SETICON, WM_SIZE,
-    WM_TIMER, WNDCLASSW, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED,
-    WS_SYSMENU, WS_THICKFRAME,
+    AdjustWindowRectEx, BringWindowToTop, CallWindowProcW, CreateWindowExW, DefWindowProcW,
+    DestroyWindow, FindWindowW, GetClientRect, GetSystemMetrics, HideCaret, IsIconic,
+    IsWindowVisible, KillTimer, LoadCursorW, PostMessageW, RegisterClassW, SendMessageW, SetCursor,
+    SetForegroundWindow, SetProcessDPIAware, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, ShowWindow, GWLP_WNDPROC, HICON, HTCLIENT, IDC_ARROW, SM_CXSCREEN, SM_CYSCREEN,
+    SW_HIDE, SW_RESTORE, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC,
+    WM_DESTROY, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_SETICON, WM_SIZE, WM_TIMER, WNDCLASSW,
+    WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
 };
+
+use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
 const WINDOW_CLASS: &str = "TcrRustMainWindow";
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -1406,6 +1409,7 @@ unsafe extern "system" fn gui_wnd_proc(
                         | CMD_CHANGE_DIR
                         | CMD_OPEN_DIR
                         | CMD_OPEN_LATEST
+                        | CMD_OPEN_PANEL
                         | CMD_EXIT
                 ) {
                     crate::tray_win::push_menu_event(id);
@@ -1701,9 +1705,31 @@ pub fn set_window_icon(gui: &GuiWindowHandles, small: HICON, big: HICON) {
 
 pub fn show_main_window(gui: &GuiWindowHandles) {
     unsafe {
-        ShowWindow(gui.hwnd, SW_SHOW);
+        if IsIconic(gui.hwnd) != 0 {
+            ShowWindow(gui.hwnd, SW_RESTORE);
+        } else {
+            ShowWindow(gui.hwnd, SW_SHOW);
+        }
+        BringWindowToTop(gui.hwnd);
         SetForegroundWindow(gui.hwnd);
         HideCaret(EDIT_FULL.with(|c| c.get()));
+    }
+}
+
+/// Called by a second instance when the user double-clicks the exe again while an instance is running:
+/// finds the existing main window and asks it to open/foreground its panel.
+pub fn notify_existing_panel_to_show() -> bool {
+    const ASFW_ANY: u32 = 0xFFFF_FFFF;
+    unsafe {
+        // Hand foreground-set privilege to the existing instance before asking it to pop up,
+        // so Windows foreground-lock rules still let SetForegroundWindow succeed after we exit.
+        AllowSetForegroundWindow(ASFW_ANY);
+        let cls = wide(WINDOW_CLASS);
+        let hwnd = FindWindowW(cls.as_ptr(), ptr::null());
+        if hwnd.is_null() {
+            return false;
+        }
+        PostMessageW(hwnd, WM_COMMAND, CMD_OPEN_PANEL as WPARAM, 0) != 0
     }
 }
 

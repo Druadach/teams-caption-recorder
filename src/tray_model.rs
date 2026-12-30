@@ -91,6 +91,13 @@ fn truncate_utf16(s: &str, max_units: usize) -> String {
     String::from_utf16_lossy(&w[..w.len().saturating_sub(1)])
 }
 
+/// Decide whether the main panel should pop up on process start.
+/// Manual launches (no `--background`) always open the panel; login autostart passes
+/// `--background` so it stays quietly in the tray unless an explicit open marker exists.
+pub fn should_open_panel_on_start(has_background_flag: bool, has_open_marker: bool) -> bool {
+    !has_background_flag || has_open_marker
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +150,12 @@ mod tests {
 
         let v2 = to_wide_truncated("ab\u{1F600}c", 3);
         assert_eq!(&v2[..], &[97, 98, 0]);
+    }
+
+    #[test]
+    fn manual_start_opens_panel_background_stays_silent() {
+        assert!(super::should_open_panel_on_start(false, false));
+        assert!(!super::should_open_panel_on_start(true, false));
+        assert!(super::should_open_panel_on_start(true, true));
     }
 }

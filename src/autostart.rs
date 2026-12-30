@@ -20,11 +20,12 @@ pub fn task_name() -> String {
         .unwrap_or_else(|| "TeamsCaptionWatchdog".to_string())
 }
 
-/// Format command line for HKCU Run value: always quote the exe path once.
+/// Format command line for HKCU Run value: quote exe path once and pass `--background`
+/// so login autostart stays quietly in the tray instead of popping the panel on every boot.
 pub fn format_run_command(exe: &Path) -> String {
     let raw = exe.to_string_lossy();
     let trimmed = raw.trim().trim_matches('"');
-    format!("\"{trimmed}\"")
+    format!("\"{trimmed}\" --background")
 }
 
 /// Panel toggle button label (explicit state, no ambiguity).
@@ -61,7 +62,7 @@ pub fn xml_escape(s: &str) -> String {
 pub fn task_xml(exe: &Path) -> String {
     let cmd = xml_escape(&exe.to_string_lossy());
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>\r\n  <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><RunOnlyIfIdle>false</RunOnlyIfIdle><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>\r\n  <Actions Context=\"Author\"><Exec><Command>{cmd}</Command></Exec></Actions>\r\n</Task>"
+        "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>\r\n  <Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><RunOnlyIfIdle>false</RunOnlyIfIdle><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>7</Priority></Settings>\r\n  <Actions Context=\"Author\"><Exec><Command>{cmd}</Command><Arguments>--background</Arguments></Exec></Actions>\r\n</Task>"
     )
 }
 
@@ -272,11 +273,11 @@ mod tests {
         let p = PathBuf::from(r"C:\Users\Alice\My Tools\TeamsCaptionAssistant.exe");
         assert_eq!(
             format_run_command(&p),
-            r#""C:\Users\Alice\My Tools\TeamsCaptionAssistant.exe""#
+            r#""C:\Users\Alice\My Tools\TeamsCaptionAssistant.exe" --background"#
         );
         assert_eq!(
             format_run_command(&PathBuf::from(r#""C:\a b\c.exe""#)),
-            r#""C:\a b\c.exe""#
+            r#""C:\a b\c.exe" --background"#
         );
     }
 
@@ -294,6 +295,7 @@ mod tests {
         assert!(xml.contains("<LogonType>InteractiveToken</LogonType>"));
         assert!(xml.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
         assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+        assert!(xml.contains("<Arguments>--background</Arguments>"));
         assert!(xml.contains("O&apos;Brien\\A &amp; B\\&lt;app&gt;\\app.exe"));
         assert!(!xml.to_lowercase().contains("powershell"));
     }

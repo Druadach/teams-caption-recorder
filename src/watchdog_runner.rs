@@ -464,9 +464,15 @@ pub fn run() -> i32 {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| MUTEX_NAME.to_string());
 
+    let has_bg_arg = std::env::args().skip(1).any(|a| a == "--background");
     let _guard = match acquire_named_mutex(&mutex_name) {
         SingleInstance::AlreadyExists => {
-            paths::note("another watchdog is already running, exiting");
+            if !has_bg_arg {
+                let ok = gui_win::notify_existing_panel_to_show();
+                paths::note(&format!(
+                    "second manual start: asked existing instance to show panel (posted={ok})"
+                ));
+            }
             return 0;
         }
         SingleInstance::Guarded(g) => Some(g),
@@ -507,7 +513,8 @@ pub fn run() -> i32 {
             if let Some(g) = &gui {
                 gui_win::set_window_icon(g, handles.icons.idle, handles.icons.big);
                 runner.refresh_gui(g, true);
-                if install_ops::take_open_panel_once() {
+                let has_marker = install_ops::take_open_panel_once();
+                if tray_model::should_open_panel_on_start(has_bg_arg, has_marker) {
                     gui_win::show_main_window(g);
                 }
             }
